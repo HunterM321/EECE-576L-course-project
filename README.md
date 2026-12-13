@@ -1,6 +1,6 @@
 # I2P-Flow: Riemannian Flow Matching for Camera Localization in LiDAR Maps
 
-EECE 576L (Fall 2026, UBC) course project by Hunter Ma. The report is [`report/main.pdf`](report/main.pdf).
+EECE 576L (Fall 2026, UBC) course project by Hunter Ma.
 
 I2P-Flow replaces PnP-RANSAC on a frozen [CoFiI2P](https://github.com/WHU-USI3DV/CoFiI2P) backbone with a conditional
 Riemannian flow-matching head on SO(3) x R^3. The head samples camera poses by integrating a learned flow from random
@@ -25,7 +25,7 @@ Full metric files are in `results/i2pflow/` (ours) and `results/baselines/cofii2
 
 ## What is ours and what is reused
 
-- **Ours:** everything in `i2pflow/`, `scripts/`, `configs/`, `tests/`, `report/` and `presentation/`. That covers the
+- **Ours:** everything in `i2pflow/`, `scripts/`, `configs/`, `tests/` and `presentation/`. That covers the
   flow head and pose network, the SO(3) / pose-space geometry, data-loader wrappers, the training and evaluation
   pipeline, the uncertainty metrics, the PnP baseline wrapper and the refinement.
 - **Reused, not modified:**
@@ -43,17 +43,16 @@ i2pflow/
   geometry/   so3.py (Exp/Log, geodesics, pose errors), camera.py (projection, feature-map sampling)
   flow/       pose_space.py (priors, paths, endpoint <-> velocity for 3dof / 6dof), time_sampling.py
   models/     backbone.py (frozen CoFiI2P features), pose_net.py (re-projection-conditioned DiT),
-              flow_head.py (RFM loss, sampler, exact NLL), gaussian_head.py (unimodal head, not used in the report)
+              flow_head.py (RFM loss, sampler, exact NLL), gaussian_head.py (unimodal head, not used for the results below)
   baselines/  pnp_ransac.py (CoFiI2P + PnP-RANSAC, inlier ratio, Jacobian covariance),
               refine.py (match-gated refinement)
   data/       datasets.py (CoFiI2P loaders, held-out val split, optional per-pass perturbation resampling)
   eval/       metrics.py (Acc/RR/RRE/RTE, KDE NLL, HPD coverage, AUROC), modes.py (mode extraction)
   engine/     trainer.py (single- or multi-GPU via torchrun, EMA, wandb), evaluator.py
-configs/      default.yaml + experiment configs; configs/runs/ = exact configs of the two reported runs
+configs/      default.yaml + experiment configs; configs/runs/ = exact configs of the two runs in the results table
 scripts/      train.py, evaluate.py, dump_matches.py, refine_eval.py, setup_env.sh, slurm/*.sbatch
 tests/        CPU unit tests and GPU pipeline tests
 results/      baseline and I2P-Flow metric files, env_freeze.txt (exact package versions)
-report/       report source, make_report_figs.py
 patches/      the CoFiI2P evaluation patch
 ```
 
@@ -107,7 +106,7 @@ On SLURM, `sbatch scripts/slurm/build_geotransformer.sbatch` builds the extensio
 python -m pytest -q tests/          # the GPU tests need a visible GPU and the data
 ```
 
-## Reproducing the report
+## Reproducing the results
 
 All commands run from the repository root. The `sbatch` scripts request L40S GPUs on the Alliance cluster; each one
 calls a plain `python` or `torchrun` command that also runs without SLURM. Any config key can be overridden on the
@@ -129,7 +128,7 @@ sbatch scripts/slurm/train_4gpu.sbatch configs/runs/nusc_flow6dof_4gpu_resample.
 # resume after a time limit:  ... --name <run> --resume runs/<run>/last.pt
 ```
 
-The files in `configs/runs/` are the exact saved configurations of the reported runs. In terms of the shared configs
+The files in `configs/runs/` are the exact saved configurations of the runs in the results table. In terms of the shared configs
 they are `configs/kitti_flow_6dof.yaml` / `configs/nuscenes_flow_6dof.yaml` plus `data.resample_train=true`,
 `train.total_steps=15000`, `train.val_every=1250`, `train.ckpt_every=1250` and `data.num_workers=12`. Each run writes `runs/<run>/{config.yaml,best.pt,last.pt,val_log.jsonl}`;
 `best.pt` is chosen by validation Acc.
@@ -151,13 +150,6 @@ sbatch --time=6:00:00 scripts/slurm/refine_head.sbatch runs/nusc_flow6dof_4gpu_r
 # writes runs/<run>/eval/best_test_refined{.npz,_metrics.json}
 ```
 
-**Figures and report:**
-
-```bash
-PYTHONPATH=. python report/make_report_figs.py
-cd report && latexmk -pdf main.tex
-```
-
 ## Seeds, hardware and compute
 
 - **Seeds:** seed 0 for training. Validation and test perturbations use CoFiI2P's fixed per-frame seeds, so every
@@ -165,13 +157,13 @@ cd report && latexmk -pdf main.tex
   each pass.
 - **Hardware:** NVIDIA L40S (48 GB) on the Digital Research Alliance of Canada cluster. Training used 4 GPUs, 64 CPU
   cores and 480 GB RAM; CoFiI2P's data preprocessing is CPU-heavy, so use many loader workers.
-- **Compute:** each reported training run took about 9.3–9.4 h on 4×L40S (about 38 GPU-hours). In total, about
+- **Compute:** each of the two training runs took about 9.3–9.4 h on 4×L40S (about 38 GPU-hours). In total, about
   2,400 GPU-hours were allocated to the project, including pilot runs, a 3-DoF variant and all evaluations.
 
 ## Known limitations
 
 - The Gaussian-head comparison (`configs/kitti_gaussian.yaml`), the highway hold-out (`configs/kitti_flow_highway.yaml`)
-  and step-count ablations are implemented but were not run for the report.
+  and step-count ablations are implemented but were not run.
 - The flow head has a KITTI-specific translation bias (about 0.67 m forward) whose cause we have not found.
 - nuScenes validation frames come from data the CoFiI2P backbone was trained on, so its validation numbers are
   optimistic.
@@ -179,4 +171,4 @@ cd report && latexmk -pdf main.tex
 ## Acknowledgements and AI use
 
 CoFiI2P and GeoTransformer as listed above. Claude (Anthropic), through Claude Code, helped write and debug code, run
-experiments and draft the report; see the report's appendix.
+experiments and analyze results.
