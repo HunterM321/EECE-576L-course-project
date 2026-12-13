@@ -1,0 +1,326 @@
+% I2P-Flow: 5-minute individual project presentation (EECE 576L).
+% Build:  cd presentation && latexmk -pdf slides.tex
+% Figures: PYTHONPATH=. python presentation/make_figs.py   (from the repo root)
+% Speaker notes with timings are in \note{...}; to show them, uncomment the pgfpages line.
+\documentclass[aspectratio=169,10pt]{beamer}
+% \usepackage{pgfpages}\setbeameroption{show notes on second screen=right}
+
+\usepackage[T1]{fontenc}
+\usepackage[default]{opensans}
+\usepackage{amsmath,amssymb,booktabs,multirow,graphicx,xcolor}
+\usepackage{fontawesome5}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+
+\definecolor{ours}{HTML}{2A78D6}
+\definecolor{pnp}{HTML}{EB6834}
+\definecolor{frz}{HTML}{E8EEF6}
+\definecolor{muted}{HTML}{6B6A66}
+\definecolor{dark}{HTML}{23373B}
+
+% Minimal clean theme (metropolis' frame-title patch fails on this TeX Live).
+\setbeamersize{text margin left=7mm, text margin right=7mm}
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{normal text}{fg=dark}
+\setbeamercolor{structure}{fg=dark}
+\setbeamercolor{alerted text}{fg=ours}
+\setbeamercolor{frametitle}{bg=dark,fg=white}
+\setbeamercolor{accent}{bg=ours}
+\setbeamercolor{block title}{bg=ours!18,fg=dark}
+\setbeamercolor{block body}{bg=ours!6}
+\setbeamerfont{frametitle}{size=\large}
+\setbeamertemplate{frametitle}{%
+  \nointerlineskip
+  \begin{beamercolorbox}[wd=\paperwidth,ht=3.4ex,dp=1.5ex,leftskip=7mm]{frametitle}%
+    \usebeamerfont{frametitle}\insertframetitle
+  \end{beamercolorbox}\nointerlineskip
+  \begin{beamercolorbox}[wd=\paperwidth,ht=0.6mm,dp=0pt]{accent}\end{beamercolorbox}\vspace{1ex}}
+\setbeamertemplate{footline}{\hfill{\color{muted}\scriptsize\insertframenumber}\hspace{5mm}\vspace{2mm}}
+\setbeamertemplate{itemize items}{\textbullet}
+\setbeamertemplate{blocks}[rounded][shadow=false]
+\setbeamertemplate{title page}{%
+  \vspace*{0.16\paperheight}{\color{dark}\fontsize{30}{34}\selectfont\bfseries\inserttitle\par}
+  \vspace{1.2ex}{\Large\insertsubtitle\par}\vspace{1.5ex}{\color{ours}\rule{0.55\textwidth}{0.7mm}}\par\vspace{2.5ex}
+  {\large\insertauthor\par}\vspace{0.6ex}{\color{muted}\insertinstitute\par\insertdate\par}}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\SO}{\mathrm{SO}(3)}
+\newcommand{\Log}{\operatorname{Log}}
+\newcommand{\Exp}{\operatorname{Exp}}
+\renewcommand{\cite}[1]{{\color{muted}\scriptsize\mbox{[#1]}}}
+
+\title{I2P-Flow}
+\subtitle{Riemannian Flow Matching\\for Camera Localization in LiDAR Maps}
+\author{Hunter Ma}
+\institute{EECE 576L course project}
+\date{Fall 2026}
+
+\begin{document}
+
+\begin{frame}[plain]
+\titlepage
+\note{(0:00--0:10) I replace the PnP-RANSAC pose solver in image-to-point-cloud registration with a flow-matching model that samples camera poses.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Problem: localizing camera in the LiDAR map}
+\begin{columns}[T]
+\begin{column}{0.51\textwidth}
+\small\textbf{Image-to-point-cloud (I2P) registration}
+\begin{itemize}
+  \item Input: image $I$ with intrinsics $K$, LiDAR cloud $P$
+  \item Output: $T_{\text{LiDAR}\to\text{cam}}=(R,t)\in\SO\times\R^3$, i.e.\ $p_{\text{cam}} = R\,p + t$
+  \item Why: map once with LiDAR, then localize \alert{cheap cameras}, also where GNSS fails
+\end{itemize}
+\vspace{1mm}
+\textbf{Every current method outputs one pose}
+\begin{itemize}
+  \item 2D--3D matches $\to$ \textcolor{pnp}{PnP-RANSAC} $\to$ $\hat T$
+  \item No calibrated uncertainty, and no way to represent \alert{ambiguity} (straight roads, look-alike places)
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\centering
+\includegraphics[width=\linewidth,height=0.62\textheight,keepaspectratio]{figs/scene_kitti.pdf}
+\end{column}
+\end{columns}
+\vspace{1mm}
+\begin{block}{}
+\centering Goal: \alert{sample} poses from $p(T\mid I,P)$, as accurate as PnP-RANSAC, with calibrated uncertainty.
+\end{block}
+\note{(0:10--1:00) Cheap cameras in LiDAR maps. The field has improved the matching, but the final step is still PnP-RANSAC, which returns a single pose. When the scene is ambiguous a single pose can be wrong, and we cannot tell when it is. I want a distribution over poses.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Related work}
+\small
+\begin{columns}[T]
+\begin{column}{0.31\textwidth}
+\textbf{I2P registration}\par\vspace{1mm}
+Learn 2D--3D matches between pixels and LiDAR points, then solve for the pose with PnP-RANSAC.\par\vspace{1mm}
+{\footnotesize e.g.\ CoFiI2P \cite{Kang 24}}\end{column}
+\hfill
+\begin{column}{0.31\textwidth}
+\textbf{Pose distributions}\par\vspace{1mm}
+Predict a distribution over poses instead of a single estimate; existing ones allow only one peak, or must score a fixed list of candidate poses.\par\vspace{1mm}
+{\footnotesize e.g.\ EPro-PnP \cite{Chen 22},\\ Implicit-PDF \cite{Murphy 21}}
+\end{column}
+\hfill
+\begin{column}{0.31\textwidth}
+\textbf{Flow matching on manifolds}\par\vspace{1mm}
+Learn a velocity field that carries noise to data; the Riemannian version moves along geodesics on curved spaces such as rotations.\par\vspace{1mm}
+{\footnotesize e.g.\ Riemannian FM \cite{Chen 24},\\ FrameFlow \cite{Yim 23}}
+\end{column}
+\end{columns}
+\vspace{5mm}
+\begin{block}{}
+\centering\alert{New here:} flow matching \emph{as the pose solver} for cross-modal I2P, conditioned by re-projecting the map at every step.
+\end{block}
+\note{(1:00--1:30)
+\begin{itemize}
+  \item \textbf{I2P registration:} methods like CoFiI2P, the backbone I build on, learn 2D--3D matches and finish with PnP-RANSAC, so they output a single pose.
+  \item \textbf{Pose distributions:} probabilistic pose methods exist, but they model one peak, like EPro-PnP, or score a fixed list of candidate poses, like Implicit-PDF, which limits precision.
+  \item \textbf{Flow matching on manifolds:} flow matching learns a velocity field that carries noise to data; the Riemannian version follows geodesics on rotations. Protein models like FrameFlow already use it on rigid-body frames.
+  \item \textbf{So:} I use Riemannian flow matching as the I2P pose solver.
+\end{itemize}}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Model architecture}
+\centering
+\resizebox{!}{0.52\textheight}{%
+\begin{tikzpicture}[
+  font=\small, >={Stealth[length=5pt]},
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=10mm, inner sep=4pt},
+  frzb/.style={box, fill=frz},
+  old/.style={box, draw=pnp, fill=pnp!8},
+  new/.style={box, draw=ours, fill=ours!10, thick},
+]
+\node[box, minimum width=15mm] (img) at (0,1.2) {Image $I$};
+\node[box, minimum width=15mm] (pc) at (0,-1.2) {LiDAR $P$};
+\node[frzb, minimum height=34mm, minimum width=24mm] (bb) at (3.2,0)
+  {CoFiI2P\\encoders\\[3pt]\textcolor{ours!70!black}{\faSnowflake}~frozen};
+\draw[->] (img.east) -- (img.east -| bb.west); \draw[->] (pc.east) -- (pc.east -| bb.west);
+
+% before: PnP-RANSAC
+\node[old, anchor=west] (match) at (5.8,2.3) {2D--3D matches};
+\node[old, right=6mm of match] (pnp) {PnP-RANSAC};
+\node[old, right=6mm of pnp] (one) {one pose $\hat T$};
+\draw[->, pnp, thick] (bb.east |- match) -- (match); \draw[->, pnp, thick] (match) -- (pnp); \draw[->, pnp, thick] (pnp) -- (one);
+\node[pnp, font=\small\bfseries, above=1mm of match.north west, anchor=south west] {before};
+
+% after: flow head
+\node[new, anchor=west] (proj) at (5.8,-0.6) {project $P$\\with $T_\tau$};
+\node[new, right=5mm of proj] (net) {transformer\\$g_\theta$~\textcolor{red!70!black}{\faFire}};
+\node[new, right=5mm of net] (step) {next pose\\$T_{\tau+h}$};
+\draw[->, ours, thick] (proj) -- (net); \draw[->, ours, thick] (net) -- (step);
+\draw[->, ours, thick] (step.south) -- ++(0,-5mm) -| node[pos=0.25, below, font=\footnotesize] {$K{=}10$} (proj.south);
+\coordinate (lb) at ($(step.south)+(0,-9mm)$);
+\node[draw=ours, dashed, rounded corners=3pt, inner xsep=3mm, inner ysep=2.5mm, fit=(proj)(net)(step)(lb)] (loop) {};
+\node[ours, font=\small\bfseries, anchor=south west] at (loop.north west) {after: I2P-Flow head (ours)};
+\draw[->, ours, thick] (bb.east |- {$(proj.west)+(0,2.5mm)$}) -- ($(proj.west)+(0,2.5mm)$);
+\node[box, anchor=east] (prior) at (5.0,-2.6) {$T_0\sim$ prior};
+\draw[->, thick] (prior.east) -- ++(2mm,0) |- ($(proj.west)+(0,-2.5mm)$);
+\node[box, draw=ours, thick, anchor=west] (out) at ($(loop.east)+(6mm,0)$) {$N{=}64$ samples\\$T^{(n)}\sim p(T\mid I,P)$};
+\draw[->, ours, thick] (loop.east) -- (out.west);
+\end{tikzpicture}}
+
+\vspace{4mm}
+\small
+\begin{columns}[T]
+\begin{column}{0.46\textwidth}
+\textcolor{pnp}{\textbf{PnP-RANSAC}}: match each LiDAR point to its most similar pixel, solve a pose from 4 random matches many times, and keep the pose most matches agree with.
+\end{column}
+\begin{column}{0.46\textwidth}
+\textcolor{ours}{\textbf{Flow head}}: start from 64 random poses; at each step, project the LiDAR points with the current pose, compare features where they land, and move the pose toward the predicted final pose.
+\end{column}
+\end{columns}
+\note{(1:30--2:15) Main figure. Same frozen CoFiI2P features. Top: what everyone does. Bottom: my head starts from random poses, projects the LiDAR points into the image with the current guess, a transformer looks at the image features where the points land, and moves the pose. Ten steps, 64 random starts in parallel, gives 64 samples.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Riemannian flow matching on $\SO\times\R^3$}
+\begin{columns}[T]
+\begin{column}{0.62\textwidth}
+\small
+\textbf{Path} from a random pose $(R_0,t_0)$ to the ground truth $(R_1,t_1)$:
+\[
+R_\tau = \Exp(\tau\,\omega)\,R_0,\quad \omega=\Log(R_1R_0^\top),\qquad t_\tau = (1-\tau)\,t_0+\tau\,t_1
+\]
+
+\vspace{1mm}
+\textbf{Network}: from the current pose and $\tau$, predict the correction to the endpoint
+\[
+(a,b)=g_\theta(R_\tau,t_\tau,\tau;\,I,P):\quad \hat R_1=\Exp(a)\,R_\tau,\ \ \hat t_1=\Exp(a)\,t_\tau+s\,b
+\]
+\textbf{Loss}, with target $a^\star=\Log(R_1R_\tau^\top)=(1-\tau)\,\omega$:
+\[
+\mathcal L_{\text{RFM}} = \frac{1}{(1-\tau)^2}\Big[\lVert a-a^\star\rVert^2+\big\lVert (\hat t_1-t_1)/s\big\rVert^2\Big]
+\]
+\end{column}
+\begin{column}{0.35\textwidth}
+\centering
+\begin{tikzpicture}[font=\footnotesize, >={Stealth[length=4pt]}, scale=0.9]
+  \shade[ball color=gray!12] (0,0) circle (1.8);
+  \draw[gray!60] (0,0) circle (1.8);
+  \coordinate (R0) at (-0.85,1.1);
+  \coordinate (R1) at (1.15,0.25);
+  \fill[ours!15, opacity=0.85] ($(R0)+(-0.9,0.5)$) -- ($(R0)+(1.5,0.85)$) -- ($(R0)+(1.8,-0.2)$) -- ($(R0)+(-0.6,-0.55)$) -- cycle;
+  \node[ours, font=\scriptsize] at ($(R0)+(-0.2,0.62)$) {tangent space};
+  \draw[->, ours, very thick] (R0) -- node[above, sloped, font=\scriptsize] {$\tau\omega$} ($(R0)+(1.4,0.18)$);
+  \draw[very thick, dark] (R0) to[out=-10, in=125] (R1);
+  \fill (R0) circle (1.6pt) node[left] {$R_0$};
+  \fill (R1) circle (1.6pt) node[right] {$R_1$};
+  \coordinate (Rt) at (0.3,0.9);
+  \fill[ours] (Rt) circle (1.8pt) node[below left=-1pt, dark] {$R_\tau$};
+  \draw[->, dashed, pnp, thick] (Rt) to[bend left=12] node[right=1pt, pnp] {$a^\star$} (R1);
+  \node[align=center, font=\scriptsize] at (0,-2.2) {line in the tangent space\\$\mapsto$ geodesic on $\SO$};
+\end{tikzpicture}
+
+\vspace{2mm}
+{\footnotesize Prior: $R_0\sim\mathrm{Unif}(\SO)$, $t_0\sim\mathcal N(0,s^2I)$, $s=6$\,m.}
+\end{column}
+\end{columns}
+\note{(2:15--3:00) Riemannian flow matching. Draw random poses and connect each to the ground truth: a geodesic in rotation, i.e. a straight line in the Lie algebra mapped through Exp, and a straight line in translation. Pick a point on the path; the network predicts the remaining correction to the ground truth. Weighted this way it is the same as regressing the velocity. No RANSAC, no inlier threshold.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Sampling: iterative render-and-compare}
+\begin{columns}[T]
+\begin{column}{0.8\textwidth}
+\small
+\textbf{Euler integration}, $K{=}10$ steps from $T_0\sim$ prior:
+\[
+R\leftarrow \Exp(f\,a)\,R,\qquad t\leftarrow t+f\,(\hat t_1-t),\qquad f=\frac{h}{1-\tau}
+\]
+Apply a fraction $f$ of the predicted correction, then \alert{look again}.
+
+\vspace{3mm}
+\textbf{Re-projection conditioning.} Project the LiDAR points with the \emph{current} pose:
+\[
+u_j=\pi\big(K(R_\tau p_j+t_\tau)\big)
+\]
+The flow network $g_\theta$ is conditioned on this projection: each point gets the image feature at $u_j$ and its similarity to the point's own feature, so $g_\theta$ sees how well the current pose aligns the map with the image.
+\end{column}
+\end{columns}
+\note{(3:00--3:30) At test time: 64 random poses, 10 small steps. Each step re-projects the points, so the network always compares the image with where the map lands under the current guess, like CMRNet but stochastic.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Results: accuracy}
+\vfill
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc@{\hspace{8mm}}cccc@{}}
+\toprule
+ & \multicolumn{4}{c}{KITTI} & \multicolumn{4}{c}{nuScenes}\\
+\cmidrule(r{8mm}){2-5}\cmidrule{6-9}
+Method & Acc (\%)$\uparrow$ & RR (\%)$\uparrow$ & RRE ($^\circ$)$\downarrow$ & RTE (m)$\downarrow$ & Acc & RR & RRE & RTE \\
+\midrule
+CoFiI2P & \textbf{99.61} & \textbf{100} & \textbf{0.68} & \textbf{0.26} & 92.26 & 99.00 & \textbf{1.03} & 0.74 \\
+\textcolor{ours}{I2P-Flow (ours)} & 96.40 & 99.95 & 1.15 & 0.75 & \textbf{94.33} & \textbf{99.28} & 1.10 & \textbf{0.65} \\
+\bottomrule
+\end{tabular}}
+
+\vspace{2mm}
+{\footnotesize\raggedright
+\textbf{Acc}: accuracy, \% of frames with RRE $<5^\circ$ and RTE $<2$\,m.\\[1mm]
+\textbf{RR}: registration recall, \% of frames with RRE $<10^\circ$ and RTE $<5$\,m.\\[1mm]
+\textbf{RRE}: relative rotation error.\quad \textbf{RTE}: relative translation error.\par}
+\vfill
+\note{(3:30--4:00) On nuScenes, where matching is harder, the flow head beats CoFiI2P, mostly by avoiding catastrophic translation failures. On KITTI, CoFiI2P is near-perfect and I am 3 points behind because of a depth bias I am still debugging. These numbers are for the 3-DoF setting; the 6-DoF model is trained and being evaluated.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Results: samples cover the truth when PnP fails}
+\vfill
+\centering
+\includegraphics[width=\textwidth]{figs/examples_nusc.pdf}
+\vfill
+\note{(4:00--4:20) Three frames where PnP jumps 15 to 380 m away. The flow samples surround the truth, and their spread is largest along the viewing direction, which is where depth is ambiguous.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\iffalse % calibration slide, removed from the talk
+\begin{frame}{Results: calibration and failure detection}
+\begin{columns}[c]
+\begin{column}{0.52\textwidth}
+\centering
+\includegraphics[width=\textwidth]{figs/calibration.pdf}
+
+{\footnotesize Fraction of test frames whose ground truth lies inside the $\alpha$ highest-posterior-density region (ideal: diagonal).}
+\end{column}
+\begin{column}{0.44\textwidth}
+\centering
+{\small\begin{tabular}{@{}lcc@{}}
+\toprule
+AUROC for failures & KITTI & nuSc.\\
+\midrule
+PnP inlier ratio & 0.75 & 0.66 \\
+\textcolor{ours}{Flow sample spread} & \textbf{0.86} & \textbf{0.70}\\
+\bottomrule
+\end{tabular}}
+
+\vspace{4mm}
+\begin{itemize}
+  \item The PnP covariance almost never contains the truth
+  \item The flow is much better on nuScenes, but still \alert{over-confident}, most of all on KITTI (the depth bias)
+  \item Spread flags failures better than RANSAC inliers
+\end{itemize}
+\end{column}
+\end{columns}
+\note{(4:20--4:40) Calibration: far better than the PnP covariance, but still over-confident, especially on KITTI because of the bias. The sample spread predicts failures better than the RANSAC inlier ratio.}
+\end{frame}
+\fi
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Next steps}
+\begin{itemize}
+  \item \textbf{Gaussian head} with the same features and conditioning but one peak: is multimodality what helps?
+  \item \textbf{Ambiguity test}: hold out a highway sequence and check that samples spread along the road but stay tight across it
+  \item \textbf{Ablations}: number of steps $K$, re-projection conditioning on/off, prior
+\end{itemize}
+\note{(4:20--5:00) Next: the Gaussian-head control to test whether multiple modes matter, a highway hold-out to test ambiguity, and ablations. Thank you.}
+\end{frame}
+
+\end{document}
