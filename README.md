@@ -170,5 +170,6 @@ sbatch --time=6:00:00 scripts/slurm/refine_head.sbatch runs/nusc_flow6dof_4gpu_r
 
 ## Acknowledgements and AI use
 
-CoFiI2P and GeoTransformer as listed above. Claude (Anthropic), through Claude Code, helped write and debug code, run
-experiments and analyze results.
+CoFiI2P and GeoTransformer as listed above. This project used Claude (Anthropic) through Claude Code. It assisted with
+coding and debugging and with monitoring experiments on the cluster. All design decisions, results and claims were
+checked by the author, who is responsible for them.
