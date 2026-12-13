@@ -2,8 +2,10 @@
 
     CUDA_VISIBLE_DEVICES=0 python scripts/train.py --config configs/kitti_flow.yaml [key=value ...]
     python scripts/train.py --config configs/kitti_flow.yaml --resume runs/<name>/last.pt
+    torchrun --standalone --nproc_per_node=4 scripts/train.py --config ... --name NAME   # multi-GPU
 """
 import argparse
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +29,8 @@ def main():
     if args.resume:
         out_dir = resolve(args.resume).parent
     else:
+        if int(os.environ.get("WORLD_SIZE", 1)) > 1 and not args.name:
+            ap.error("--name is required with multiple processes (each would otherwise pick its own timestamp)")
         name = args.name or f"{Path(args.config).stem}_{datetime.now():%Y%m%d_%H%M%S}"
         out_dir = resolve(cfg.output_root) / name
     Trainer(cfg, out_dir, resume=args.resume).fit()

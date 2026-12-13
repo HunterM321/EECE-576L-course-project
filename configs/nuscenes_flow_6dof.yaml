@@ -1,0 +1,4 @@
+# nuScenes, full SO(3) x R^3 flow head (same as kitti_flow_6dof.yaml, on the nuScenes data and backbone).
+_base_: nuscenes_flow.yaml
+pose:
+  dof: 6dof

@@ -14,12 +14,21 @@ CoFiI2P seeds each sample's perturbation by its position in the frame list. The 
 seqs [9, 10] is built in upstream order, so test indices (and perturbations) match upstream eval_all.py.
 `max_<split>_frames` keeps a prefix, which preserves that correspondence.
 
+`data.resample_train` (train split only): upstream reseeds numpy/`random` with the frame index on every
+__getitem__, so each training frame gets the same perturbation, crop and point subset on every pass (and
+the frozen backbone was trained on exactly those). With the flag on, that seed is replaced by a fresh one
+drawn from the worker's torch RNG (distinct per worker, rank and epoch), so every pass draws a new
+perturbation from the same protocol distribution. Val/test always keep the per-index seeds.
+
 Pose convention: sample['P'] maps the perturbed cloud to the camera frame, p_cam = R p + t.
 """
+import contextlib
 import math
 import os
+import random
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from i2pflow.paths import ensure_cofii2p_on_path, resolve
@@ -107,16 +116,34 @@ def _nuscenes_val_view(root):
 
 # ---- datasets ------------------------------------------------------------------
 
+@contextlib.contextmanager
+def _override_seeding(seed):
+    """Make upstream's `np.random.seed(index)` / `random.seed(index)` use `seed` instead (one worker
+    process runs one __getitem__ at a time, so patching the module functions briefly is safe)."""
+    np_seed, py_seed = np.random.seed, random.seed
+    np.random.seed = lambda *_a, **_k: np_seed(seed)
+    random.seed = lambda *_a, **_k: py_seed(seed)
+    try:
+        yield
+    finally:
+        np.random.seed, random.seed = np_seed, py_seed
+
+
 def _subclass(base, entries_method):
     class Split(base):
         """`base` with a fixed frame list (the upstream class builds its own from hard-coded sequences)."""
 
-        def __init__(self, opt, mode, entries):
+        def __init__(self, opt, mode, entries, resample=False):
             self._entries = list(entries)
+            self.resample = resample
             super().__init__(opt, mode, is_front=False)
 
         def __getitem__(self, index):
-            sample = super().__getitem__(index)
+            if self.resample:
+                with _override_seeding(int(torch.randint(0, 2**31 - 1, ()))):
+                    sample = super().__getitem__(index)
+            else:
+                sample = super().__getitem__(index)
             sample.setdefault("index", index)  # KITTI's (patched) loader sets it; nuScenes' does not
             return sample
 
@@ -148,7 +175,7 @@ def build_dataset(cfg, split):
     limit = dc.get(f"max_{split}_frames")
     if limit:
         entries = entries[:limit]
-    return cls(opt, mode, entries)
+    return cls(opt, mode, entries, resample=split == "train" and bool(dc.get("resample_train", False)))
 
 
 def collate_list(samples):
@@ -156,15 +183,23 @@ def collate_list(samples):
     return list(samples)
 
 
-def build_loader(cfg, split, shuffle=None, batch_size=None):
+def build_loader(cfg, split, shuffle=None, batch_size=None, distributed=False):
+    """`distributed`: shard the (shuffled) frames across torch.distributed ranks; call
+    loader.sampler.set_epoch(e) each epoch. `batch_size` is per rank."""
     ds = build_dataset(cfg, split)
     train = split == "train"
+    shuffle = train if shuffle is None else shuffle
+    sampler = None
+    if distributed:
+        sampler = torch.utils.data.DistributedSampler(ds, shuffle=shuffle, seed=cfg.seed, drop_last=train)
+        shuffle = False
     # eval loaders run alongside the (persistent) train workers, at ~1.5 GB RSS each: keep them few
     nw = cfg.data.num_workers if train else cfg.data.get("eval_num_workers", cfg.data.num_workers)
     return torch.utils.data.DataLoader(
         ds,
         batch_size=batch_size or (cfg.train.frames_per_step if train else cfg.eval.frames_per_batch),
-        shuffle=train if shuffle is None else shuffle,
+        shuffle=shuffle,
+        sampler=sampler,
         drop_last=train,
         num_workers=nw,
         collate_fn=collate_list,

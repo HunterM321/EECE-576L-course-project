@@ -1,4 +1,4 @@
-# nuScenes (data not downloaded yet: needs ~124 GB; see README).
+# Main model on nuScenes: Riemannian flow-matching head, 3-DoF (yaw + ground-plane translation); same perturbation as KITTI.
 _base_: default.yaml
 method: flow
 data:
