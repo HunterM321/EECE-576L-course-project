@@ -1,0 +1,102 @@
+# Exact configuration of the run reported in the final report (copied from runs/nusc_flow6dof_4gpu_resample/config.yaml).
+method: flow
+seed: 0
+output_root: runs
+wandb:
+  enabled: true
+  project: i2pflow
+  entity: null
+  mode: online
+  tags:
+  - slurm-8492606
+  - 4gpu
+data:
+  dataset: nuscenes
+  root: data/nuscenes
+  train_seqs:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  - 6
+  - 7
+  - 8
+  test_seqs:
+  - 9
+  - 10
+  val_fraction: 0.05
+  num_workers: 12
+  prefetch_factor: 2
+  eval_num_workers: 8
+  resample_train: true
+  max_train_frames: null
+  max_val_frames: null
+  max_test_frames: null
+backbone:
+  ckpt: checkpoints/cofii2p/cofii2p_nuscenes.t7
+pose:
+  dof: 6dof
+  trans_scale: 6.0
+model:
+  d_model: 256
+  depth: 6
+  heads: 8
+  mlp_ratio: 4.0
+  cross_attn_layers: 2
+  img_pool: 2
+  n_points: 512
+  point_select: sample
+  self_cond: true
+  amp: bf16
+flow:
+  samples_per_frame: 32
+  time_sampling:
+    kind: mixture
+    uniform_frac: 0.2
+    beta_a: 1.9
+    beta_b: 1.0
+    t_min: 0.01
+    t_max: 0.99
+  loss_weighting: velocity
+  weight_clip: 0.9
+  lambda_rot: 1.0
+  lambda_trans: 1.0
+  self_cond_prob: 0.5
+gaussian:
+  min_std: 0.002
+inference:
+  steps: 10
+  t_min: 0.01
+  rot_anneal: 0.0
+  chunk: 64
+  nll_steps: 20
+  nll_tau_end: 0.99
+train:
+  frames_per_step: 4
+  total_steps: 15000
+  lr: 0.0001
+  min_lr_ratio: 0.05
+  warmup_steps: 1000
+  weight_decay: 0.0
+  betas:
+  - 0.9
+  - 0.999
+  grad_clip: 1.0
+  ema_decay: 0.999
+  log_every: 50
+  val_every: 1250
+  ckpt_every: 1250
+  select_metric: acc
+  select_mode: max
+eval:
+  frames_per_batch: 4
+  n_samples: 64
+  val_max_frames: 400
+  max_modes: 5
+  mode_eps_rot_deg: 5.0
+  mode_eps_trans: 1.5
+  kde_bw_rot_deg: 2.0
+  kde_bw_trans: 0.5
+  exact_nll: false

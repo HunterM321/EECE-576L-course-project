@@ -1,98 +1,182 @@
-# I2P-Flow (EECE 576L project)
+# I2P-Flow: Riemannian Flow Matching for Camera Localization in LiDAR Maps
 
-Flow-matching pose head for image-to-point-cloud registration on a frozen CoFiI2P backbone,
-with the CoFiI2P + PnP-RANSAC baseline kept in the same evaluation pipeline.
+EECE 576L (Fall 2026, UBC) course project by Hunter Ma. The report is [`report/main.pdf`](report/main.pdf).
 
-## Layout
+I2P-Flow replaces PnP-RANSAC on a frozen [CoFiI2P](https://github.com/WHU-USI3DV/CoFiI2P) backbone with a conditional
+Riemannian flow-matching head on SO(3) x R^3. The head samples camera poses by integrating a learned flow from random
+poses. At every step it re-projects the LiDAR points with the current pose and reads the image features where they
+land. An optional match-gated refinement polishes the flow estimate with CoFiI2P's 2D-3D matches; whether to use it
+is decided on the validation set.
+
+## Results (6-DoF, test sets)
+
+Same backbone, data and evaluator for every row. Acc: RRE < 5° and RTE < 2 m; RR: RRE < 10° and RTE < 5 m.
+RRE is the sum of absolute Euler angles (I2P convention). Errors are medians.
+
+| Dataset | Method | Acc (%) | RR (%) | RRE (°) | RTE (m) |
+|---|---|---|---|---|---|
+| KITTI (seq. 09–10, 5,584 frames) | CoFiI2P + PnP-RANSAC | **99.53** | **100.00** | **1.04** | **0.26** |
+| | I2P-Flow | 89.08 | 98.42 | 1.74 | 0.78 |
+| | I2P-Flow + refinement (16 px, chosen on val) | 98.26 | 99.03 | 1.10 | 0.28 |
+| nuScenes (13,158 frames) | CoFiI2P + PnP-RANSAC | 90.86 | 98.84 | 1.69 | 0.75 |
+| | I2P-Flow (refinement switched off on val) | **92.90** | **99.26** | **1.31** | **0.69** |
+
+Full metric files are in `results/i2pflow/` (ours) and `results/baselines/cofii2p_pnp/` (baseline).
+
+## What is ours and what is reused
+
+- **Ours:** everything in `i2pflow/`, `scripts/`, `configs/`, `tests/`, `report/` and `presentation/`. That covers the
+  flow head and pose network, the SO(3) / pose-space geometry, data-loader wrappers, the training and evaluation
+  pipeline, the uncertainty metrics, the PnP baseline wrapper and the refinement.
+- **Reused, not modified:**
+  - [CoFiI2P](https://github.com/WHU-USI3DV/CoFiI2P) at commit `ed90edf`: model code, data classes and released
+    KITTI/nuScenes checkpoints. The backbone is frozen. We apply a one-line patch to its evaluation script
+    (`patches/cofii2p_eval_all_gpu.patch`) so that it respects `CUDA_VISIBLE_DEVICES`.
+  - [GeoTransformer](https://github.com/qinzheng93/GeoTransformer) at commit `e7a135a`, only for the compiled
+    `geotransformer.ext` CUDA extension that CoFiI2P imports.
+  - CoFiI2P's preprocessed KITTI and nuScenes data.
+
+## Repository layout
 
 ```
-i2pflow/                 our package
-  geometry/  so3.py (Exp/Log robust at 0 and pi, geodesics, pose errors), camera.py (projection, map sampling)
-  flow/      pose_space.py (3dof S^1xR^2 / 6dof SO(3)xR^3: priors, paths, endpoint<->velocity), time_sampling.py
-  models/    backbone.py (frozen CoFiI2P features), pose_net.py (render-and-compare transformer),
-             flow_head.py (RFM head: loss / sampler / exact NLL), gaussian_head.py (matched unimodal baseline)
-  baselines/ pnp_ransac.py (CoFiI2P + PnP-RANSAC, inlier ratio + Jacobian covariance)
-  data/      datasets.py (CoFiI2P loaders, configurable sequences, held-out val split)
-  eval/      metrics.py (Acc/RR/RRE/RTE, KDE NLL, HPD coverage, AUROC), modes.py (mode extraction)
-  engine/    trainer.py, evaluator.py
-configs/                 default.yaml + experiments (kitti_flow, kitti_gaussian, kitti_flow_6dof, kitti_flow_highway, nuscenes_flow, debug)
-scripts/                 train.py, evaluate.py, cofii2p_kitti_metrics.py
-tests/                   CPU unit tests + GPU pipeline tests (no training)
-results/baselines/       CoFiI2P+PnP results (upstream KITTI eval: Acc 99.53%, RRE 1.24°, RTE 0.31 m)
-third_party/CoFiI2P      upstream baseline (only change: eval_all.py respects CUDA_VISIBLE_DEVICES)
-third_party/GeoTransformer  provides the compiled `geotransformer.ext` CoFiI2P needs
-data/, checkpoints/      symlinks into /data/masibo/cofii2p
-runs/                    training outputs
+i2pflow/
+  geometry/   so3.py (Exp/Log, geodesics, pose errors), camera.py (projection, feature-map sampling)
+  flow/       pose_space.py (priors, paths, endpoint <-> velocity for 3dof / 6dof), time_sampling.py
+  models/     backbone.py (frozen CoFiI2P features), pose_net.py (re-projection-conditioned DiT),
+              flow_head.py (RFM loss, sampler, exact NLL), gaussian_head.py (unimodal head, not used in the report)
+  baselines/  pnp_ransac.py (CoFiI2P + PnP-RANSAC, inlier ratio, Jacobian covariance),
+              refine.py (match-gated refinement)
+  data/       datasets.py (CoFiI2P loaders, held-out val split, optional per-pass perturbation resampling)
+  eval/       metrics.py (Acc/RR/RRE/RTE, KDE NLL, HPD coverage, AUROC), modes.py (mode extraction)
+  engine/     trainer.py (single- or multi-GPU via torchrun, EMA, wandb), evaluator.py
+configs/      default.yaml + experiment configs; configs/runs/ = exact configs of the two reported runs
+scripts/      train.py, evaluate.py, dump_matches.py, refine_eval.py, setup_env.sh, slurm/*.sbatch
+tests/        CPU unit tests and GPU pipeline tests
+results/      baseline and I2P-Flow metric files, env_freeze.txt (exact package versions)
+report/       report source, make_report_figs.py
+patches/      the CoFiI2P evaluation patch
 ```
 
-Environment: `conda activate /data/conda_envs/cofii2p` (Python 3.8, PyTorch 1.13.1+cu116).
+Not tracked: `third_party/`, `data/`, `checkpoints/`, `runs/` (training outputs) and `logs/`.
 
-## Setup from a fresh clone
+## Setup
 
-`third_party/`, `data/` and `checkpoints/` are not tracked.
-
-1. **Third-party code**, pinned to the commits used here:
-   ```bash
-   git clone https://github.com/WHU-USI3DV/CoFiI2P third_party/CoFiI2P
-   git -C third_party/CoFiI2P checkout ed90edf51cca540ee76152d91133c7e79b63256c
-   git -C third_party/CoFiI2P apply ../../patches/cofii2p_eval_all_gpu.patch
-   git clone https://github.com/qinzheng93/GeoTransformer third_party/GeoTransformer
-   git -C third_party/GeoTransformer checkout e7a135af4c318ff3b8d7f6c963df094d7e4ea540
-   ```
-2. **Environment**:
-   - Python 3.8, with `torch==1.13.1+cu116` and `torchvision==0.14.1+cu116`.
-   - Packages: `open3d==0.17.0`, `opencv-python<5`, `fvcore`, `einops`, `scipy`, `pyyaml`, `matplotlib`, `pyquaternion`, `nuscenes-devkit`, `tensorboard<2.15`, `pytest`.
-   - A CUDA 11.x `nvcc` to build the extension: `cd third_party/GeoTransformer && CUDA_HOME=<cuda11.x> pip install --no-build-isolation -e .`
-3. **Data and checkpoints**:
-   - `data/kitti` must point to CoFiI2P's preprocessed KITTI (layout `calib/`, `sequences/NN/{img_P2,img_P3,K_P2,K_P3,pc_npy_with_normal}`).
-   - Put `cofii2p_kitti.t7` (and `cofii2p_nuscenes.t7`) under `checkpoints/cofii2p/`. Download links are in the CoFiI2P README.
-
-## Method (defaults in `configs/default.yaml`)
-
-- **Space**: `pose.dof=3dof`, yaw + ground-plane (x, z), which matches the benchmark perturbation. `6dof` is the ablation.
-  Pose convention: `p_cam = R p + t` (CoFiI2P's `sample['P']`). Time: τ=0 prior, τ=1 data.
-- **Path / prior**: geodesic rotation × linear translation. Yaw ~ U(−π, π) (Haar on SO(3) for 6dof). Translation ~ N(0, s²), s = 6 m.
-- **Prediction**: the network outputs an endpoint correction in the current camera frame,
-  `R̂1 = Exp(a) R_τ`, `t̂1 = Exp(a) t_τ + s·b`. This gives the velocity ω = R_τᵀa/(1−τ), v = (t̂1−t_τ)/(1−τ).
-- **Loss**: FrameFlow-style velocity weighting 1/(1−min(τ, 0.9))² on ‖a−a*‖² + ‖(t̂1−t1)/s‖².
-  τ ~ 0.2·U + 0.8·Beta(1.9, 1). Self-conditioning is on with p = 0.5.
-- **Network** (render-and-compare):
-  - Inputs:
-    - the 512 CoFiI2P superpoints, each moved by the current pose and projected into the stride-8 fused and stride-2 fine feature maps;
-    - the sampled features, the point/image cosine similarities, depth and visibility;
-    - a [POSE] token.
-  - Architecture: 6 DiT blocks with adaLN time conditioning. The first 2 blocks also cross-attend to the pooled image tokens.
-- **Inference**:
-  - Sampling: 64 starts, 10 Euler steps, last step jumps to x̂1, then mode extraction; the top mode is the estimate.
-  - `inference.rot_anneal=10` gives the annealed (accuracy) sampler. Don't use it for NLL or coverage.
-  - Exact GT log-likelihood: reverse ODE with exact divergence (`eval.exact_nll=true`).
-- **Baselines** (all scored by the same evaluator):
-  - CoFiI2P+PnP-RANSAC (`--method pnp`);
-  - the matched Gaussian head (`configs/kitti_gaussian.yaml`).
-
-## Usage
+### 1. Third-party code (pinned)
 
 ```bash
-# tests (no training)
-python -m pytest -q tests/                                  # GPU tests need a visible GPU
-# train (one GPU; ~0.58 s/step, 18.9 GB peak at defaults)
-CUDA_VISIBLE_DEVICES=0 python scripts/train.py --config configs/kitti_flow.yaml
-CUDA_VISIBLE_DEVICES=0 python scripts/train.py --config configs/kitti_gaussian.yaml
-python scripts/train.py --config configs/kitti_flow.yaml --resume runs/<run>/last.pt
-# evaluate
-python scripts/evaluate.py --ckpt runs/<run>/best.pt eval.exact_nll=true
-python scripts/evaluate.py --ckpt runs/<run>/best.pt inference.rot_anneal=10 --tag best_anneal
-python scripts/evaluate.py --method pnp --config configs/kitti_flow.yaml
+git clone https://github.com/WHU-USI3DV/CoFiI2P third_party/CoFiI2P
+git -C third_party/CoFiI2P checkout ed90edf51cca540ee76152d91133c7e79b63256c
+git -C third_party/CoFiI2P apply ../../patches/cofii2p_eval_all_gpu.patch
+git clone https://github.com/qinzheng93/GeoTransformer third_party/GeoTransformer
+git -C third_party/GeoTransformer checkout e7a135af4c318ff3b8d7f6c963df094d7e4ea540
 ```
 
-Any config key can be overridden as `key.sub=value`. Runs write `config.yaml`, `tb/` (TensorBoard),
-`val_log.jsonl`, `best.pt` (by validation Acc) and `last.pt`.
+### 2. Environment
 
-## Notes / known limitations
+- Python 3.8, `torch==1.13.1+cu116`, `torchvision==0.14.1+cu116`. Use cu116: open3d 0.17's ops are built for it.
+- `open3d==0.17.0`, `opencv-python<5`, `numpy<1.25`, `scipy`, `einops`, `fvcore`, `easydict`, `pyquaternion`,
+  `nuscenes-devkit`, `pyyaml`, `matplotlib`, `tensorboard<2.15`, `tensorboardX`, `wandb`, `pytest`, `ninja`.
+- `results/env_freeze.txt` lists the exact versions used.
+- `scripts/setup_env.sh` builds this environment as a uv virtualenv. That is how it was done on the Digital Research
+  Alliance of Canada cluster. Edit the paths at the top of the script before using it elsewhere.
 
-- **Validation split**: the last 5% of each training sequence. The test split (09–10) is never used for model selection.
-- **Fixed training perturbations**: CoFiI2P seeds each sample's perturbation and crop by its index, so the training perturbations are the same every epoch. Diversity comes from the head's own prior and τ draws.
-- **Throughput**: the frozen backbone is ~60% of step time. Caching its features (~1 MB/frame without the fine map, ~4 MB with it) is the next speed-up if needed.
-- **Not implemented yet**:
-  - the "twin places" synthetic benchmark (`eval.metrics.mode_recall` is ready for it);
-  - nuScenes data (not downloaded).
+Build GeoTransformer's extension with a CUDA 11.x `nvcc`:
+
+```bash
+cd third_party/GeoTransformer && CUDA_HOME=<cuda-11.x> pip install --no-build-isolation -e .
+```
+
+On SLURM, `sbatch scripts/slurm/build_geotransformer.sbatch` builds the extension and smoke-tests the data loaders.
+`scripts/slurm/env.sh` is the environment the SLURM scripts source; adjust its module and venv paths for your cluster.
+
+### 3. Data and checkpoints
+
+- **KITTI Odometry:** CoFiI2P's preprocessed data (~102 GB), from the Google Drive link in the CoFiI2P README.
+  `data/kitti` must contain `calib/` and `sequences/NN/{img_P2,img_P3,K_P2,K_P3,pc_npy_with_normal}`.
+- **nuScenes:** CoFiI2P's preprocessed data (~124 GB), from the Google Drive link in the CoFiI2P README.
+  `data/nuscenes` must contain `train/` and `test/`. A `_val_view/` folder is created there automatically for the
+  validation split.
+- **Checkpoints:** `cofii2p_kitti.t7` and `cofii2p_nuscenes.t7` from the CoFiI2P README (OneDrive or Baidu Disk),
+  placed in `checkpoints/cofii2p/`.
+
+`scripts/slurm/extract_data.sbatch kitti|nuscenes` unpacks the zips. `data/` and `checkpoints/` can be symlinks.
+
+### 4. Tests
+
+```bash
+python -m pytest -q tests/          # the GPU tests need a visible GPU and the data
+```
+
+## Reproducing the report
+
+All commands run from the repository root. The `sbatch` scripts request L40S GPUs on the Alliance cluster; each one
+calls a plain `python` or `torchrun` command that also runs without SLURM. Any config key can be overridden on the
+command line as `key.sub=value`. Set `wandb.mode=disabled` if you don't use Weights & Biases.
+
+**Baseline (CoFiI2P + PnP-RANSAC)**, about 15–30 min per dataset on one GPU:
+
+```bash
+sbatch scripts/slurm/eval_pnp.sbatch configs/kitti_flow.yaml
+sbatch scripts/slurm/eval_pnp.sbatch configs/nuscenes_flow.yaml
+# or: python scripts/evaluate.py --method pnp --config configs/kitti_flow.yaml
+```
+
+**Training (6-DoF heads)**, 15,000 steps, about 9.5 h on 4×L40S:
+
+```bash
+sbatch scripts/slurm/train_4gpu.sbatch configs/runs/kitti_flow6dof_4gpu_resample.yaml --name kitti_flow6dof_4gpu_resample
+sbatch scripts/slurm/train_4gpu.sbatch configs/runs/nusc_flow6dof_4gpu_resample.yaml --name nusc_flow6dof_4gpu_resample
+# resume after a time limit:  ... --name <run> --resume runs/<run>/last.pt
+```
+
+The files in `configs/runs/` are the exact saved configurations of the reported runs. In terms of the shared configs
+they are `configs/kitti_flow_6dof.yaml` / `configs/nuscenes_flow_6dof.yaml` plus `data.resample_train=true`,
+`train.total_steps=15000`, `train.val_every=1250`, `train.ckpt_every=1250` and `data.num_workers=12`. Each run writes `runs/<run>/{config.yaml,best.pt,last.pt,val_log.jsonl}`;
+`best.pt` is chosen by validation Acc.
+
+**Test evaluation** (64 samples, exact likelihoods; about 2–3 h for KITTI and 4 h for nuScenes on one L40S):
+
+```bash
+sbatch scripts/slurm/eval_head.sbatch runs/kitti_flow6dof_4gpu_resample/best.pt
+sbatch scripts/slurm/eval_head.sbatch runs/nusc_flow6dof_4gpu_resample/best.pt
+# writes runs/<run>/eval/best_test.npz and best_test_metrics.json
+```
+
+**Match-gated refinement:** saves CoFiI2P's matches, evaluates the head on 2,000 validation frames, chooses the gate
+on validation and applies it once to the test set (about 1–2 h):
+
+```bash
+sbatch scripts/slurm/refine_head.sbatch runs/kitti_flow6dof_4gpu_resample best "" 2056
+sbatch --time=6:00:00 scripts/slurm/refine_head.sbatch runs/nusc_flow6dof_4gpu_resample best "" 2000
+# writes runs/<run>/eval/best_test_refined{.npz,_metrics.json}
+```
+
+**Figures and report:**
+
+```bash
+PYTHONPATH=. python report/make_report_figs.py
+cd report && latexmk -pdf main.tex
+```
+
+## Seeds, hardware and compute
+
+- **Seeds:** seed 0 for training. Validation and test perturbations use CoFiI2P's fixed per-frame seeds, so every
+  method sees identical test inputs. With `data.resample_train=true`, only the training perturbations are redrawn
+  each pass.
+- **Hardware:** NVIDIA L40S (48 GB) on the Digital Research Alliance of Canada cluster. Training used 4 GPUs, 64 CPU
+  cores and 480 GB RAM; CoFiI2P's data preprocessing is CPU-heavy, so use many loader workers.
+- **Compute:** each reported training run took about 9.3–9.4 h on 4×L40S (about 38 GPU-hours). In total, about
+  2,400 GPU-hours were allocated to the project, including pilot runs, a 3-DoF variant and all evaluations.
+
+## Known limitations
+
+- The Gaussian-head comparison (`configs/kitti_gaussian.yaml`), the highway hold-out (`configs/kitti_flow_highway.yaml`)
+  and step-count ablations are implemented but were not run for the report.
+- The flow head has a KITTI-specific translation bias (about 0.67 m forward) whose cause we have not found.
+- nuScenes validation frames come from data the CoFiI2P backbone was trained on, so its validation numbers are
+  optimistic.
+
+## Acknowledgements and AI use
+
+CoFiI2P and GeoTransformer as listed above. Claude (Anthropic), through Claude Code, helped write and debug code, run
+experiments and draft the report; see the report's appendix.
