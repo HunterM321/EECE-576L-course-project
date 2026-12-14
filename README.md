@@ -110,15 +110,22 @@ python -m pytest -q tests/          # the GPU tests need a visible GPU and the d
 ## Reproducing the results
 
 All commands run from the repository root. The `sbatch` scripts request L40S GPUs on the Alliance cluster; each one
-calls a plain `python` or `torchrun` command that also runs without SLURM. Any config key can be overridden on the
-command line as `key.sub=value`. Set `wandb.mode=disabled` if you don't use Weights & Biases.
+calls plain `python` or `torchrun` commands, shown below each block for KITTI (for nuScenes, use the nuScenes config,
+run directory and `results/baselines/cofii2p_pnp/nuscenes/`). Without SLURM, first activate the environment and add
+`data.num_workers=<cores>`, which the scripts otherwise take from the allocated CPUs. Any config key can be overridden
+on the command line as `key.sub=value`. Set `wandb.mode=disabled` if you don't use Weights & Biases.
 
 **Baseline (CoFiI2P + PnP-RANSAC)**, about 15–30 min per dataset on one GPU:
 
 ```bash
 sbatch scripts/slurm/eval_pnp.sbatch configs/kitti_flow.yaml
 sbatch scripts/slurm/eval_pnp.sbatch configs/nuscenes_flow.yaml
-# or: python scripts/evaluate.py --method pnp --config configs/kitti_flow.yaml
+```
+
+Without SLURM:
+
+```bash
+python scripts/evaluate.py --method pnp --config configs/kitti_flow.yaml --split test --tag pnp_test_alliance
 ```
 
 **Training (6-DoF heads)**, 15,000 steps, about 9.5 h on 4×L40S:
@@ -127,6 +134,13 @@ sbatch scripts/slurm/eval_pnp.sbatch configs/nuscenes_flow.yaml
 sbatch scripts/slurm/train_4gpu.sbatch configs/runs/kitti_flow6dof_4gpu_resample.yaml --name kitti_flow6dof_4gpu_resample
 sbatch scripts/slurm/train_4gpu.sbatch configs/runs/nusc_flow6dof_4gpu_resample.yaml --name nusc_flow6dof_4gpu_resample
 # resume after a time limit:  ... --name <run> --resume runs/<run>/last.pt
+```
+
+Without SLURM (4 GPUs on one node):
+
+```bash
+OMP_NUM_THREADS=1 torchrun --standalone --nproc_per_node=4 scripts/train.py \
+  --config configs/runs/kitti_flow6dof_4gpu_resample.yaml --name kitti_flow6dof_4gpu_resample
 ```
 
 The files in `configs/runs/` are the exact saved configurations of the runs in the results table. In terms of the shared configs
@@ -142,13 +156,32 @@ sbatch scripts/slurm/eval_head.sbatch runs/nusc_flow6dof_4gpu_resample/best.pt
 # writes runs/<run>/eval/best_test.npz and best_test_metrics.json
 ```
 
-**Match-gated refinement:** saves CoFiI2P's matches, evaluates the head on 2,000 validation frames, chooses the gate
-on validation and applies it once to the test set (about 1–2 h):
+Without SLURM:
+
+```bash
+python scripts/evaluate.py --ckpt runs/kitti_flow6dof_4gpu_resample/best.pt --split test --tag best_test \
+  --save-samples eval.exact_nll=true
+```
+
+**Match-gated refinement:** saves CoFiI2P's matches, evaluates the head on the first 2,056 (KITTI) or 2,000 (nuScenes)
+validation frames, chooses the gate on validation and applies it once to the test set (about 1–2 h). It needs
+`best_test.npz` from the test evaluation above:
 
 ```bash
 sbatch scripts/slurm/refine_head.sbatch runs/kitti_flow6dof_4gpu_resample best "" 2056
 sbatch --time=6:00:00 scripts/slurm/refine_head.sbatch runs/nusc_flow6dof_4gpu_resample best "" 2000
 # writes runs/<run>/eval/best_test_refined{.npz,_metrics.json}
+```
+
+Without SLURM (use 2000 instead of 2056 for nuScenes):
+
+```bash
+R=runs/kitti_flow6dof_4gpu_resample; M=results/baselines/cofii2p_pnp/kitti
+python scripts/dump_matches.py --config $R/config.yaml --split test
+python scripts/dump_matches.py --config $R/config.yaml --split val --max-frames 2056
+python scripts/evaluate.py --ckpt $R/best.pt --split val --tag best_val data.max_val_frames=2056
+python scripts/refine_eval.py --flow-test $R/eval/best_test.npz --matches-test $M/matches_test.npz \
+  --flow-val $R/eval/best_val.npz --matches-val $M/matches_val.npz
 ```
 
 **Ablation of flow steps K and samples N** at test time, on the first 2,000 test frames with `best.pt` and no
@@ -160,6 +193,17 @@ sbatch scripts/slurm/ablate_kn.sbatch runs/nusc_flow6dof_4gpu_resample
 # writes runs/<run>/eval/abl_K<K>_N<N>_metrics.json and abl_timing.tsv
 PYTHONPATH=. python scripts/summarize_kn.py runs/kitti_flow6dof_4gpu_resample runs/nusc_flow6dof_4gpu_resample
 ```
+
+Without SLURM, run one evaluation per setting (K:N in 10:64, 1:64, 2:64, 5:64, 20:64, 10:4, 10:16, 10:128), e.g.
+K=5, N=16:
+
+```bash
+python scripts/evaluate.py --ckpt runs/kitti_flow6dof_4gpu_resample/best.pt --split test --tag abl_K5_N16 \
+  data.max_test_frames=2000 inference.steps=5 eval.n_samples=16 eval.exact_nll=false
+```
+
+The sbatch script also records each run's wall-clock time in `abl_timing.tsv`; without it, the s/frame column of
+`summarize_kn.py` is empty.
 
 The N=1 row is not a separate run, because the leave-one-out density estimate needs at least two samples.
 `summarize_kn.py` computes it by scoring each of the 64 saved samples in `best_test.npz` on its own.
