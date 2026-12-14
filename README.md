@@ -21,7 +21,8 @@ RRE is the sum of absolute Euler angles (I2P convention). Errors are medians.
 | nuScenes (13,158 frames) | CoFiI2P + PnP-RANSAC | 90.86 | 98.84 | 1.69 | 0.75 |
 | | I2P-Flow (refinement switched off on val) | **92.90** | **99.26** | **1.31** | **0.69** |
 
-Full metric files are in `results/i2pflow/` (ours) and `results/baselines/cofii2p_pnp/` (baseline).
+Full metric files are in `results/i2pflow/` (ours) and `results/baselines/cofii2p_pnp/` (baseline). The inference
+ablation over flow steps K and samples N is in `results/i2pflow/ablation_kn/`.
 
 ## What is ours and what is reused
 
@@ -50,9 +51,9 @@ i2pflow/
   eval/       metrics.py (Acc/RR/RRE/RTE, KDE NLL, HPD coverage, AUROC), modes.py (mode extraction)
   engine/     trainer.py (single- or multi-GPU via torchrun, EMA, wandb), evaluator.py
 configs/      default.yaml + experiment configs; configs/runs/ = exact configs of the two runs in the results table
-scripts/      train.py, evaluate.py, dump_matches.py, refine_eval.py, setup_env.sh, slurm/*.sbatch
+scripts/      train.py, evaluate.py, dump_matches.py, refine_eval.py, summarize_kn.py, setup_env.sh, slurm/*.sbatch
 tests/        CPU unit tests and GPU pipeline tests
-results/      baseline and I2P-Flow metric files, env_freeze.txt (exact package versions)
+results/      baseline and I2P-Flow metric files, K/N ablation, env_freeze.txt (exact package versions)
 patches/      the CoFiI2P evaluation patch
 ```
 
@@ -150,6 +151,19 @@ sbatch --time=6:00:00 scripts/slurm/refine_head.sbatch runs/nusc_flow6dof_4gpu_r
 # writes runs/<run>/eval/best_test_refined{.npz,_metrics.json}
 ```
 
+**Ablation of flow steps K and samples N** at test time, on the first 2,000 test frames with `best.pt` and no
+retraining (about 2.5 h per dataset on one L40S). It needs `best_test.npz` from the test evaluation above:
+
+```bash
+sbatch scripts/slurm/ablate_kn.sbatch runs/kitti_flow6dof_4gpu_resample
+sbatch scripts/slurm/ablate_kn.sbatch runs/nusc_flow6dof_4gpu_resample
+# writes runs/<run>/eval/abl_K<K>_N<N>_metrics.json and abl_timing.tsv
+PYTHONPATH=. python scripts/summarize_kn.py runs/kitti_flow6dof_4gpu_resample runs/nusc_flow6dof_4gpu_resample
+```
+
+The N=1 row is not a separate run, because the leave-one-out density estimate needs at least two samples.
+`summarize_kn.py` computes it by scoring each of the 64 saved samples in `best_test.npz` on its own.
+
 ## Seeds, hardware and compute
 
 - **Seeds:** seed 0 for training. Validation and test perturbations use CoFiI2P's fixed per-frame seeds, so every
@@ -162,8 +176,8 @@ sbatch --time=6:00:00 scripts/slurm/refine_head.sbatch runs/nusc_flow6dof_4gpu_r
 
 ## Known limitations
 
-- The Gaussian-head comparison (`configs/kitti_gaussian.yaml`), the highway hold-out (`configs/kitti_flow_highway.yaml`)
-  and step-count ablations are implemented but were not run.
+- The Gaussian-head comparison (`configs/kitti_gaussian.yaml`) and the highway hold-out
+  (`configs/kitti_flow_highway.yaml`) are implemented but were not run.
 - The flow head has a KITTI-specific translation bias (about 0.67 m forward) whose cause we have not found.
 - nuScenes validation frames come from data the CoFiI2P backbone was trained on, so its validation numbers are
   optimistic.
