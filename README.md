@@ -26,7 +26,7 @@ ablation over flow steps K and samples N is in `results/i2pflow/ablation_kn/`.
 
 ## What is ours and what is reused
 
-- **Ours:** everything in `i2pflow/`, `scripts/`, `configs/`, `tests/` and `presentation/`. That covers the
+- **Ours:** everything in `i2pflow/`, `scripts/`, `configs/` and `tests/`. That covers the
   flow head and pose network, the SO(3) / pose-space geometry, data-loader wrappers, the training and evaluation
   pipeline, the uncertainty metrics, the PnP baseline wrapper and the refinement.
 - **Reused, not modified:**
